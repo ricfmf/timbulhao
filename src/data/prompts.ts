@@ -140,6 +140,55 @@ export const GAME_PROMPTS: GamePrompt[] = [
     filter: (p) => p.tags.includes('capitao_historico'),
     trapIds: ['camutanga', 'ivan-brondi'],
     gemIds: ['lourival', 'josa', 'victor-ferraz', 'fernando-carvalheira']
+  },
+  {
+    id: 'zagueiro-timbu',
+    title: 'Cite um zagueiro que já vestiu a camisa do Náutico',
+    filter: (p) => p.positions.includes('ZAG'),
+    trapIds: ['ronaldo-alves', 'wagner-leonardo'],
+    gemIds: ['fraga', 'turatto', 'mauro-calixto', 'diego-silva']
+  },
+  {
+    id: 'lateral-timbu',
+    title: 'Cite um lateral (direito ou esquerdo) da história do Náutico',
+    filter: (p) => p.positions.includes('LAT'),
+    trapIds: ['douglas-santos', 'marinho-chagas'],
+    gemIds: ['clovis', 'thiago-ennes', 'wilian-simoes']
+  },
+  {
+    id: 'decada-2000',
+    title: 'Cite um jogador que atuou pelo Náutico nos anos 2000 (2000–2009)',
+    filter: (p) => p.decades.includes('2000s'),
+    trapIds: ['acosta', 'jorge-henrique', 'carlinhos-bala'],
+    gemIds: ['turatto', 'vagner-rosa', 'chicao']
+  },
+  {
+    id: 'decada-2010',
+    title: 'Cite um jogador que atuou pelo Náutico nos anos 2010 (2010–2019)',
+    filter: (p) => p.decades.includes('2010s'),
+    trapIds: ['ortigoza', 'wallace-pernambucano', 'souza-ferrugem'],
+    gemIds: ['thiago-ennes', 'junior-timbo', 'marlon']
+  },
+  {
+    id: 'inicial-m',
+    title: 'Cite um jogador da história do Náutico cujo nome comece com M',
+    filter: (p) => /^m/i.test(p.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '')),
+    trapIds: ['marinho-chagas', 'muriel'],
+    gemIds: ['mauro-calixto', 'marlon']
+  },
+  {
+    id: 'inicial-j',
+    title: 'Cite um jogador da história do Náutico cujo nome comece com J',
+    filter: (p) => /^j/i.test(p.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '')),
+    trapIds: ['jorge-henrique', 'julio-cesar', 'jefferson-goleiro'],
+    gemIds: ['junior-timbo', 'jeferson-nem', 'jimenez']
+  },
+  {
+    id: 'inicial-r',
+    title: 'Cite um jogador da história do Náutico cujo nome comece com R',
+    filter: (p) => /^r/i.test(p.name.normalize('NFD').replace(/[\u0300-\u036f]/g, '')),
+    trapIds: ['rony', 'rhaldney', 'ronaldo-alves'],
+    gemIds: ['rinaldo', 'renan-oliveira']
   }
 ];
 

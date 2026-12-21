@@ -1,3 +1,5 @@
+import { GENERATED_WIKI_PLAYERS } from './generatedWikiPlayers';
+
 export type Position = 'GOL' | 'ZAG' | 'LAT' | 'VOL' | 'MEI' | 'ATA';
 
 export type Decade =
@@ -44,7 +46,7 @@ export interface NauticoPlayer {
   note: string;
 }
 
-export const NAUTICO_PLAYERS: NauticoPlayer[] = [
+const CURATED_NAUTICO_PLAYERS: NauticoPlayer[] = [
   // ============================================================================
   // PIONEIROS & ARTILHEIROS HISTÓRICOS (ANOS 30-50)
   // ============================================================================
@@ -1527,3 +1529,100 @@ export const NAUTICO_PLAYERS: NauticoPlayer[] = [
     note: 'Zagueiro experiente que atuou pelo Náutico na temporada de 2024.'
   }
 ];
+
+function normKey(s?: string): string {
+  if (!s) return '';
+  return s
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function buildUnifiedPlayers(): NauticoPlayer[] {
+  const unified: NauticoPlayer[] = CURATED_NAUTICO_PLAYERS.map((p) => ({
+    ...p,
+    aliases: [...p.aliases],
+    positions: [...p.positions],
+    decades: [...p.decades],
+    tags: [...p.tags]
+  }));
+
+  for (const wikiPlayer of GENERATED_WIKI_PLAYERS) {
+    const wName = normKey(wikiPlayer.name);
+    const wFull = normKey(wikiPlayer.fullName);
+    const wAliases = wikiPlayer.aliases.map(normKey).filter(Boolean);
+
+    // Procura se já existe na lista curada (ou já mesclada)
+    const existing = unified.find((cur) => {
+      const cName = normKey(cur.name);
+      const cFull = normKey(cur.fullName);
+      const cAliases = cur.aliases.map(normKey).filter(Boolean);
+
+      if (wFull && cFull && wFull === cFull) return true;
+      if (wFull && (wFull === cName || cAliases.includes(wFull))) return true;
+      if (cFull && (cFull === wName || wAliases.includes(cFull))) return true;
+
+      const sameShortName =
+        wName === cName ||
+        cAliases.includes(wName) ||
+        wAliases.includes(cName);
+
+      if (!sameShortName) return false;
+
+      // Para nomes curtos iguais, exige coincidência de década ou posição para não fundir homônimos de épocas diferentes
+      const sharesDecade = wikiPlayer.decades.some((d) =>
+        cur.decades.includes(d)
+      );
+      const sharesPos = wikiPlayer.positions.some((pos) =>
+        cur.positions.includes(pos)
+      );
+      return sharesDecade && sharesPos;
+    });
+
+    if (existing) {
+      if (!existing.fullName && wikiPlayer.fullName) {
+        existing.fullName = wikiPlayer.fullName;
+      }
+      const aliasNorms = new Set([
+        normKey(existing.name),
+        ...existing.aliases.map(normKey)
+      ]);
+      for (const cand of [wikiPlayer.name, ...wikiPlayer.aliases]) {
+        const nk = normKey(cand);
+        if (nk && !aliasNorms.has(nk)) {
+          existing.aliases.push(cand);
+          aliasNorms.add(nk);
+        }
+      }
+      for (const pos of wikiPlayer.positions) {
+        if (!existing.positions.includes(pos)) existing.positions.push(pos);
+      }
+      for (const dec of wikiPlayer.decades) {
+        if (!existing.decades.includes(dec)) existing.decades.push(dec);
+      }
+      for (const tag of wikiPlayer.tags) {
+        if (!existing.tags.includes(tag)) existing.tags.push(tag);
+      }
+    } else {
+      unified.push({
+        id: wikiPlayer.id,
+        name: wikiPlayer.name,
+        fullName: wikiPlayer.fullName,
+        aliases: wikiPlayer.aliases,
+        positions: wikiPlayer.positions,
+        decades: wikiPlayer.decades,
+        yearsLabel: wikiPlayer.yearsLabel,
+        tags: wikiPlayer.tags,
+        popularity: wikiPlayer.popularity,
+        note: wikiPlayer.note
+      });
+    }
+  }
+
+  return unified;
+}
+
+export const NAUTICO_PLAYERS: NauticoPlayer[] = buildUnifiedPlayers();

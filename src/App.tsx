@@ -15,6 +15,7 @@ import {
   RarityTierId
 } from './utils/matcher';
 import { TimbuMascot } from './components/TimbuMascot';
+import { soundEngine } from './utils/soundEffects';
 
 type GameMode = 'daily' | 'free';
 type Phase = 'playing' | 'reveal' | 'summary';
@@ -23,11 +24,18 @@ interface RoundRecord {
   prompt: GamePrompt;
   rawAnswer: string;
   evaluation: AnswerEvaluation;
+  eligibleCount: number;
   gemExample?: NauticoPlayer;
   obviousExample?: NauticoPlayer;
 }
 
 const QUESTION_TIME_SECONDS = 30;
+const SCREEN_BUBBLES = Array.from({ length: 16 }, (_, i) => ({
+  id: i,
+  left: `${5 + ((i * 17) % 90)}%`,
+  delay: `${(i % 5) * 0.11}s`,
+  size: 6 + (i % 4) * 4
+}));
 
 function getTodayDateString(): string {
   const now = new Date();
@@ -109,6 +117,9 @@ export const App: React.FC = () => {
   const [showHelp, setShowHelp] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
   const [isDivingAnim, setIsDivingAnim] = useState(false);
+  const [isMissAnim, setIsMissAnim] = useState(false);
+  const [lastGainMeters, setLastGainMeters] = useState(0);
+  const [isMuted, setIsMuted] = useState(() => soundEngine.isMuted());
 
   const inputRef = useRef<HTMLInputElement | null>(null);
   const nextBtnRef = useRef<HTMLButtonElement | null>(null);
@@ -155,6 +166,7 @@ export const App: React.FC = () => {
               return {
                 prompt: p,
                 rawAnswer: '',
+                eligibleCount: eligible.length,
                 evaluation: {
                   status: 'timeout',
                   rarity: RARITY_TIERS.miss,
@@ -171,6 +183,7 @@ export const App: React.FC = () => {
             return {
               prompt: p,
               rawAnswer: savedAns.rawAnswer,
+              eligibleCount: eligible.length,
               evaluation: ev,
               gemExample,
               obviousExample
@@ -187,7 +200,6 @@ export const App: React.FC = () => {
     }
   }, [mode, todayStr]);
 
-  // Foco automático no input ao iniciar pergunta ou no botão próxima ao revelar
   useEffect(() => {
     if (phase === 'playing' && !showHelp) {
       inputRef.current?.focus();
@@ -196,7 +208,7 @@ export const App: React.FC = () => {
     }
   }, [phase, currentIndex, showHelp]);
 
-  // Cronômetro por pergunta
+  // Cronômetro por pergunta + tique sonoro nos 8 segundos finais
   useEffect(() => {
     if (phase !== 'playing' || showHelp) return;
 
@@ -207,7 +219,11 @@ export const App: React.FC = () => {
           handleTimeout();
           return 0;
         }
-        return prev - 1;
+        const nextVal = prev - 1;
+        if (nextVal <= 8 && nextVal >= 1) {
+          soundEngine.playTimerTick(nextVal <= 3);
+        }
+        return nextVal;
       });
     }, 1000);
 
@@ -218,11 +234,13 @@ export const App: React.FC = () => {
   function buildPromptExamples(prompt: GamePrompt) {
     const eligible = getEligiblePlayers(prompt);
     const gemExample =
+      eligible.find((pl) => prompt.gemIds?.includes(pl.id)) ??
       eligible.find(
         (pl) => calculateRarityForPrompt(pl, prompt).tierId === 'timbulhao'
-      ) ?? eligible[eligible.length - 1];
+      ) ??
+      eligible[eligible.length - 1];
     const obviousExample = eligible[0];
-    return { gemExample, obviousExample };
+    return { gemExample, obviousExample, eligibleCount: eligible.length };
   }
 
   function persistDailyIfCompleted(nextRecords: RoundRecord[]) {
@@ -243,17 +261,27 @@ export const App: React.FC = () => {
     }
   }
 
-  function triggerDiveAnimation() {
-    setIsDivingAnim(true);
-    window.setTimeout(() => setIsDivingAnim(false), 900);
+  function triggerDiveVisuals(meters: number) {
+    setLastGainMeters(meters);
+    if (meters > 0) {
+      setIsMissAnim(false);
+      setIsDivingAnim(true);
+      window.setTimeout(() => setIsDivingAnim(false), 1450);
+    } else {
+      setIsDivingAnim(false);
+      setIsMissAnim(true);
+      window.setTimeout(() => setIsMissAnim(false), 950);
+    }
   }
 
   function handleTimeout() {
     if (!currentPrompt || phase !== 'playing') return;
-    const { gemExample, obviousExample } = buildPromptExamples(currentPrompt);
+    const { gemExample, obviousExample, eligibleCount } =
+      buildPromptExamples(currentPrompt);
     const newRecord: RoundRecord = {
       prompt: currentPrompt,
       rawAnswer: '',
+      eligibleCount,
       evaluation: {
         status: 'timeout',
         rarity: RARITY_TIERS.miss,
@@ -262,6 +290,9 @@ export const App: React.FC = () => {
       gemExample,
       obviousExample
     };
+    soundEngine.playMissSound();
+    triggerDiveVisuals(0);
+
     const nextRecords = [...records, newRecord];
     setRecords(nextRecords);
     persistDailyIfCompleted(nextRecords);
@@ -275,19 +306,23 @@ export const App: React.FC = () => {
     if (!trimmed) return;
 
     const evaluation = evaluateAnswer(trimmed, currentPrompt, usedPlayerIds);
-    const { gemExample, obviousExample } = buildPromptExamples(currentPrompt);
+    const { gemExample, obviousExample, eligibleCount } =
+      buildPromptExamples(currentPrompt);
 
     const newRecord: RoundRecord = {
       prompt: currentPrompt,
       rawAnswer: trimmed,
+      eligibleCount,
       evaluation,
       gemExample,
       obviousExample
     };
 
-    if (evaluation.rarity.depthMeters > 0) {
-      triggerDiveAnimation();
-    }
+    soundEngine.playDiveSound(
+      evaluation.rarity.tierId,
+      evaluation.rarity.depthMeters
+    );
+    triggerDiveVisuals(evaluation.rarity.depthMeters);
 
     const nextRecords = [...records, newRecord];
     setRecords(nextRecords);
@@ -296,7 +331,9 @@ export const App: React.FC = () => {
   }
 
   function handleNextQuestion() {
+    soundEngine.playUiClick();
     if (currentIndex + 1 >= prompts.length) {
+      soundEngine.playSummaryFanfare();
       setPhase('summary');
       return;
     }
@@ -307,6 +344,7 @@ export const App: React.FC = () => {
   }
 
   function startMode(targetMode: GameMode, forceResetDaily = false) {
+    soundEngine.playUiClick();
     if (targetMode === 'daily' && forceResetDaily) {
       try {
         localStorage.removeItem(`timbulhao_daily_${todayStr}`);
@@ -323,10 +361,17 @@ export const App: React.FC = () => {
     setInputValue('');
     setTimeLeft(QUESTION_TIME_SECONDS);
     setCopiedShare(false);
+    setLastGainMeters(0);
     setPhase('playing');
   }
 
+  function handleToggleSound() {
+    const nextMuted = soundEngine.toggleMute();
+    setIsMuted(nextMuted);
+  }
+
   function handleCopyShare() {
+    soundEngine.playUiClick();
     const header =
       mode === 'daily'
         ? `🇦🇹 TIMBULHÃO — Desafio Diário (${formatDateBR(todayStr)})`
@@ -339,7 +384,7 @@ export const App: React.FC = () => {
     );
     const text = `${header}\nProfundidade total: ${totalMeters}m / 7000m\n\n${lines.join(
       '\n'
-    )}\n\n▼ respostas mais raras afundam mais ▼`;
+    )}\n\n▼ Jogue em: https://timbulhao.vercel.app ▼`;
 
     navigator.clipboard?.writeText(text).then(() => {
       setCopiedShare(true);
@@ -348,16 +393,50 @@ export const App: React.FC = () => {
   }
 
   const lastRecord = records[records.length - 1];
-  // Posição vertical do Timbu na cena (afunda conforme acumula metros de 0 a 7000m)
-  const mascotProgressPercent = Math.min(100, Math.round((totalMeters / 5500) * 100));
+  const mascotProgressPercent = Math.min(
+    100,
+    Math.round((totalMeters / 6000) * 100)
+  );
+  const underwaterOpacity = Math.min(0.58, (totalMeters / 7000) * 0.62);
 
   return (
-    <div className="game-viewport">
+    <div
+      className={`game-viewport ${isDivingAnim ? 'screen-diving' : ''} ${
+        isMissAnim ? 'screen-miss' : ''
+      }`}
+    >
       {/* Camada de fundo: Estádio dos Aflitos em Pixel Art */}
       <div className="stadium-bg" aria-hidden="true" />
+
+      {/* Camada progressiva subaquática: escurece/azula conforme o Timbu afunda no Capibaribe */}
+      <div
+        className="underwater-depth-overlay"
+        style={{ opacity: underwaterOpacity }}
+        aria-hidden="true"
+      />
+
+      {/* Explosão de bolhas pixeladas pela tela inteira quando acerta um mergulho! */}
+      {isDivingAnim && (
+        <div className="screen-bubble-surge" aria-hidden="true">
+          <div className="water-ripple-flash" />
+          {SCREEN_BUBBLES.map((b) => (
+            <span
+              key={b.id}
+              className="surge-bubble"
+              style={{
+                left: b.left,
+                animationDelay: b.delay,
+                width: `${b.size}px`,
+                height: `${b.size}px`
+              }}
+            />
+          ))}
+        </div>
+      )}
+
       <div className="pixel-scanlines" aria-hidden="true" />
 
-      {/* Topo: Barra discreta de modo e ajuda */}
+      {/* Topo: Barra discreta de modo, som e ajuda */}
       <header className="top-nav">
         <div className="mode-switcher">
           <button
@@ -377,13 +456,27 @@ export const App: React.FC = () => {
         </div>
 
         <div className="top-right-group">
-          <span className="db-badge" title="Jogadores verificados do Náutico na base">
+          <span
+            className="db-badge"
+            title="Jogadores reais extraídos das APIs da Wikipédia PT/EN, Wikidata e acervo histórico"
+          >
             {NAUTICO_PLAYERS.length} ATLETAS • {GAME_PROMPTS.length} TEMAS
           </span>
           <button
             type="button"
+            className={`pixel-chip sound-btn ${!isMuted ? 'sound-on' : ''}`}
+            onClick={handleToggleSound}
+            title={isMuted ? 'Ativar efeitos sonoros 8-bit' : 'Silenciar som'}
+          >
+            {isMuted ? '🔇 MUDO' : '🔊 SOM'}
+          </button>
+          <button
+            type="button"
             className="pixel-chip help-btn"
-            onClick={() => setShowHelp((s) => !s)}
+            onClick={() => {
+              soundEngine.playUiClick();
+              setShowHelp((s) => !s);
+            }}
           >
             {showHelp ? 'FECHAR ✕' : '? REGRAS'}
           </button>
@@ -396,6 +489,37 @@ export const App: React.FC = () => {
           TIMBULHÃO
         </h1>
       </div>
+
+      {/* Barra compacta de mergulho no Mobile/Tablet (visível <= 960px) */}
+      {phase !== 'summary' && (
+        <div className="mobile-dive-bar">
+          <div className="mobile-dive-header">
+            <span>🌊 MERGULHO NO CAPIBARIBE</span>
+            <strong>{totalMeters}m / 7000m</strong>
+          </div>
+          <div className="mobile-water-track">
+            <div
+              className="mobile-water-fill"
+              style={{ width: `${Math.max(4, mascotProgressPercent)}%` }}
+            />
+            <div
+              className="mobile-mascot-runner"
+              style={{
+                left: `clamp(18px, ${mascotProgressPercent}%, calc(100% - 28px))`
+              }}
+            >
+              <TimbuMascot
+                depthMeters={totalMeters}
+                lastGainMeters={lastGainMeters}
+                tierId={lastRecord?.evaluation.rarity.tierId}
+                isDiving={isDivingAnim}
+                isMiss={isMissAnim}
+                compact
+              />
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Área Central do Jogo */}
       <main className="stage-area">
@@ -445,6 +569,9 @@ export const App: React.FC = () => {
                   Joia 1.000m: <strong>{lastRecord.gemExample.name}</strong>
                 </span>
               )}
+              <span>
+                Válidos na base: <strong>{lastRecord.eligibleCount} atletas</strong>
+              </span>
             </div>
 
             <button
@@ -541,28 +668,54 @@ export const App: React.FC = () => {
         )}
       </main>
 
-      {/* Mascote Timbu com corrente CNC afundando pelo estádio conforme a pontuação */}
+      {/* Coluna Subaquática Vertical ("Poço do Capibaribe") com ondas, bolhas e Timbu afundando! */}
       {phase !== 'summary' && (
         <aside
-          className="mascot-rail"
+          className={`dive-tank ${isDivingAnim ? 'tank-splashing' : ''}`}
           style={
             {
               '--dive-progress': `${mascotProgressPercent}%`
             } as React.CSSProperties
           }
+          aria-label={`Coluna de profundidade do Timbu: ${totalMeters} metros`}
         >
-          <div className="rail-track" aria-hidden="true" />
-          <div className="mascot-carrier">
-            <TimbuMascot
-              depthMeters={totalMeters}
-              tierId={lastRecord?.evaluation.rarity.tierId}
-              isDiving={isDivingAnim}
-            />
+          <div className="tank-title">RIO</div>
+          <div className="tank-column">
+            {/* Superfície da água com ondas pixeladas */}
+            <div className="tank-water-surface" aria-hidden="true" />
+
+            {/* Bolhas ambientes subindo continuamente na água */}
+            <div className="tank-ambient-bubbles" aria-hidden="true">
+              <span className="tb tb1" />
+              <span className="tb tb2" />
+              <span className="tb tb3" />
+              <span className="tb tb4" />
+            </div>
+
+            {/* Marcações de profundidade */}
+            <div className="tank-ticks" aria-hidden="true">
+              <span>0m</span>
+              <span>1.5k</span>
+              <span>3.0k</span>
+              <span>4.5k</span>
+              <span>6.0k</span>
+            </div>
+
+            {/* Mascote Timbu afundando na água */}
+            <div className="mascot-carrier">
+              <TimbuMascot
+                depthMeters={totalMeters}
+                lastGainMeters={lastGainMeters}
+                tierId={lastRecord?.evaluation.rarity.tierId}
+                isDiving={isDivingAnim}
+                isMiss={isMissAnim}
+              />
+            </div>
           </div>
         </aside>
       )}
 
-      {/* Barra Inferior estilo NINERILLION: Timer circular + Input vermelho + Botão DIVE/MERGULHAR */}
+      {/* Barra Inferior estilo NINERILLION: Timer circular + Input vermelho + Botão MERGULHAR */}
       {phase === 'playing' && (
         <footer className="bottom-bar-wrap">
           <form className="bottom-bar" onSubmit={handleSubmit} autoComplete="off">
@@ -605,15 +758,15 @@ export const App: React.FC = () => {
           <div className="help-modal" onClick={(e) => e.stopPropagation()}>
             <h3>COMO JOGAR O TIMBULHÃO</h3>
             <p>
-              São <strong>7 perguntas</strong> sobre atletas que vestiram a camisa do{' '}
-              <strong>Clube Náutico Capibaribe</strong>. Você tem{' '}
-              <strong>{QUESTION_TIME_SECONDS} segundos</strong> por pergunta e não pode
-              repetir o mesmo jogador na rodada!
+              Nossa base reúne <strong>{NAUTICO_PLAYERS.length} jogadores reais</strong>{' '}
+              que vestiram a camisa do <strong>Clube Náutico Capibaribe</strong>{' '}
+              (extraídos das APIs da Wikipédia PT/EN, Wikidata e fichas históricas).
             </p>
             <p>
-              Não precisa usar acentos e apelidos famosos funcionam. Quanto{' '}
-              <strong>mais rara e menos óbvia</strong> for sua resposta correta, mais
-              fundo o Timbu mergulha:
+              São <strong>7 perguntas</strong> ({QUESTION_TIME_SECONDS}s cada). Não
+              precisa usar acento e apelidos valem! Quanto{' '}
+              <strong>mais rara e menos óbvia</strong> for sua resposta, mais fundo o
+              Timbu mergulha no Capibaribe:
             </p>
             <ul className="tier-legend">
               <li>
@@ -641,7 +794,10 @@ export const App: React.FC = () => {
             <button
               type="button"
               className="dive-btn"
-              onClick={() => setShowHelp(false)}
+              onClick={() => {
+                soundEngine.playUiClick();
+                setShowHelp(false);
+              }}
             >
               BORA PRO JOGO!
             </button>

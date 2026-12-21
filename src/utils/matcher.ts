@@ -126,19 +126,23 @@ function getCandidateStrings(player: NauticoPlayer): string[] {
 
 function findPlayerInPool(
   normalizedInput: string,
-  pool: NauticoPlayer[]
+  pool: NauticoPlayer[],
+  usedPlayerIds?: Set<string>
 ): NauticoPlayer | undefined {
   if (!normalizedInput || normalizedInput.length < 2) return undefined;
 
-  // 1. Match exato por nome, nome completo ou apelido
-  for (const player of pool) {
-    const candidates = getCandidateStrings(player);
-    if (candidates.includes(normalizedInput)) {
-      return player;
-    }
+  // 1. Match exato por nome, nome completo ou apelido (prioriza atleta ainda não usado em caso de homônimos)
+  const exactMatches = pool.filter((player) =>
+    getCandidateStrings(player).includes(normalizedInput)
+  );
+  if (exactMatches.length > 0) {
+    const unused = usedPlayerIds
+      ? exactMatches.find((p) => !usedPlayerIds.has(p.id))
+      : undefined;
+    return unused ?? exactMatches[0];
   }
 
-  // 2. Match por sobrenome/token único com pelo menos 5 letras (ex: "Carvalheira", "Mezenga", "Perri", "Filgueira")
+  // 2. Match por sobrenome/token único com pelo menos 5 letras
   if (normalizedInput.length >= 5 && !normalizedInput.includes(' ')) {
     const tokenMatches = pool.filter((player) => {
       const nameTokens = normalizeText(player.name).split(' ');
@@ -159,7 +163,13 @@ function findPlayerInPool(
       for (const candidate of getCandidateStrings(player)) {
         if (Math.abs(candidate.length - normalizedInput.length) > maxDist) continue;
         const dist = levenshtein(normalizedInput, candidate);
-        if (dist < bestDist) {
+        if (
+          dist < bestDist ||
+          (dist === bestDist &&
+            bestPlayer &&
+            usedPlayerIds?.has(bestPlayer.id) &&
+            !usedPlayerIds?.has(player.id))
+        ) {
           bestDist = dist;
           bestPlayer = player;
         }
@@ -193,20 +203,21 @@ export function calculateRarityForPrompt(
 
   // Posição relativa: 0.0 = mais óbvio da lista, 1.0 = mais raro da lista
   const percentile = index / (total - 1);
+  const isLargePool = total >= 60;
 
-  if (percentile <= 0.14 || player.popularity >= 92) {
+  if (player.popularity >= 92 || percentile <= (isLargePool ? 0.06 : 0.14)) {
     return RARITY_TIERS.obvious;
   }
-  if (percentile <= 0.26) {
+  if (percentile <= (isLargePool ? 0.15 : 0.26)) {
     return RARITY_TIERS.trap;
   }
-  if (percentile <= 0.52) {
+  if (percentile <= (isLargePool ? 0.42 : 0.52)) {
     return RARITY_TIERS.starter;
   }
-  if (percentile <= 0.76) {
+  if (percentile <= (isLargePool ? 0.70 : 0.76)) {
     return RARITY_TIERS.memory;
   }
-  if (percentile <= 0.91) {
+  if (percentile <= (isLargePool ? 0.89 : 0.91)) {
     return RARITY_TIERS.root;
   }
   return RARITY_TIERS.timbulhao;
@@ -230,7 +241,7 @@ export function evaluateAnswer(
 
   // Prioriza match dentro dos jogadores elegíveis para a pergunta atual
   // (evita ambiguidade entre homônimos como Vagner goleiro vs Vagner Silva zagueiro)
-  const matchedEligible = findPlayerInPool(normalized, eligiblePool);
+  const matchedEligible = findPlayerInPool(normalized, eligiblePool, usedPlayerIds);
 
   if (matchedEligible) {
     if (usedPlayerIds.has(matchedEligible.id)) {
